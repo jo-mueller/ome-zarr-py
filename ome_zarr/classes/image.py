@@ -1383,8 +1383,6 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
             List of label images at different scales.
         method : str | Methods | None, optional
             Resampling method to use when creating the multiscale image, by default Methods.RESIZE.
-        scale_factors : list[int] | tuple[int, ...] | list[dict[str, int]] | None, optional
-            Scale factors for generating the multiscale image, by default None.
         auto_parse_labels : bool, optional
             Whether to automatically parse image-label metadata, by default True.
 
