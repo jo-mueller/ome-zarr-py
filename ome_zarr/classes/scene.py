@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Sequence
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any, cast
 
 import transformnd as tnd
@@ -70,6 +71,11 @@ class OMEZarrScene:
             self.images = {str(img.metadata.name): img for img in images}
         else:
             self.images = images
+
+        for image_path in self.images:
+            path = str(image_path)
+            if PurePosixPath(path).is_absolute() or PureWindowsPath(path).is_absolute():
+                raise ValueError(f"Image paths must be relative Zarr paths: {path!r}")
 
         if coordinate_displacements is None:
             coordinate_displacements = dict()
@@ -262,7 +268,7 @@ class OMEZarrScene:
                 continue
 
             # Write the image
-            subgroup = zarr_group.create_group(img_path, overwrite=overwrite)
+            subgroup = zarr_group.create_group(img_path, overwrite=False)
             delayed += img.to_ome_zarr(
                 subgroup, overwrite=True, version="0.6", compute=compute
             )
@@ -274,7 +280,7 @@ class OMEZarrScene:
 
             # Write the displacement image
             subgroup = zarr_group.create_group(
-                f"coordinateTransformations/{disp_path}", overwrite=overwrite
+                f"coordinateTransformations/{disp_path}", overwrite=False
             )
             delayed += disp_img.to_ome_zarr(
                 subgroup, overwrite=True, version="0.6", compute=compute

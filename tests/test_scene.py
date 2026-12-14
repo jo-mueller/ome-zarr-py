@@ -74,6 +74,18 @@ def create_data(shape, dtype=np.uint8, mean_val=10):
     return rng.poisson(mean_val, size=shape).astype(dtype)
 
 
+def test_scene_rejects_absolute_image_path():
+    img = OMEZarrImage(
+        data=create_data((64, 64)),
+        name=r"C:\Users\johan\image",
+        axes=["y", "x"],
+        scale={"y": 1.0, "x": 1.0},
+    )
+
+    with pytest.raises(ValueError, match="Image paths must be relative Zarr paths"):
+        OMEZarrScene(images=[OMEZarrMultiscale(img)], coordinate_transformations=[])
+
+
 @pytest.mark.parametrize("transform", TRANSFORMS)
 def test_create_scene_without_coordinate_systems(test_data_dir, transform):
     """
