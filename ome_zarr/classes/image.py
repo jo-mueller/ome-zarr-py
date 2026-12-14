@@ -948,7 +948,7 @@ class OMEZarrMultiscale(OMEZarrMultiscaleBase):
                 channel_names=["DAPI", "GFP"]
             )
         """
-        return cls(
+        return OMEZarrMultiscale(
             image=image,
             scale_factors=scale_factors,
             coordinate_transformations=coordinate_transformations,
@@ -1004,7 +1004,7 @@ class OMEZarrMultiscale(OMEZarrMultiscaleBase):
         OMEZarrMultiscale
             An instance of OMEZarrMultiscale created from the pyramid of label images.
         """
-        return cls(
+        return OMEZarrMultiscale(
             image=images,
             method=method,
             coordinate_transformations=coordinate_transformations,
@@ -1364,7 +1364,7 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
         OMEZarrLabels
             An instance of OMEZarrLabels created from the single-scale label images.
         """
-        return cls(
+        return OMEZarrLabels(
             image=image,
             method=method,
             scale_factors=scale_factors,
@@ -1397,7 +1397,7 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
         OMEZarrLabels
             An instance of OMEZarrLabels created from the pyramid of label images.
         """
-        return cls(
+        return OMEZarrLabels(
             image=images,
             method=method,
             auto_parse_labels=auto_parse_labels,
