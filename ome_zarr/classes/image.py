@@ -965,7 +965,6 @@ class OMEZarrMultiscale(OMEZarrMultiscaleBase):
     def from_pyramid(
         cls,
         images: list[OMEZarrImage],
-        method: str | Methods | None = Methods.RESIZE,
         coordinate_transformations: tuple[AnyTransform, ...] | None = None,
         coordinate_systems: list[CoordinateSystem] | None = None,
         default_coordinate_system_name: str = "physical",
@@ -982,8 +981,6 @@ class OMEZarrMultiscale(OMEZarrMultiscaleBase):
         ----------
         images : list[OMEZarrImage]
             A list of label images representing the pre-built pyramid.
-        method : str | Methods | None, optional
-            Resampling method to use when creating the multiscale image, by default Methods.RESIZE.
         coordinate_transformations : tuple[AnyTransform, ...] | None, optional
             Coordinate transformations to apply to the pyramid levels, by default None.
         coordinate_systems : list[CoordinateSystem] | None, optional
@@ -1006,7 +1003,6 @@ class OMEZarrMultiscale(OMEZarrMultiscaleBase):
         """
         return OMEZarrMultiscale(
             image=images,
-            method=method,
             coordinate_transformations=coordinate_transformations,
             coordinate_systems=coordinate_systems,
             default_coordinate_system_name=default_coordinate_system_name,
