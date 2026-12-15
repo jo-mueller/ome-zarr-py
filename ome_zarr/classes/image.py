@@ -161,7 +161,7 @@ class OMEZarrMultiscaleBase:
 
     def __init__(
         self,
-        image: OMEZarrImage | list[OMEZarrImage] | None,
+        image: OMEZarrImage | Sequence[OMEZarrImage] | None,
         scale_factors: list[int] | tuple[int, ...] | list[dict[str, int]] | None = None,
         coordinate_transformations: tuple[AnyTransform, ...] | None = None,
         coordinate_systems: list[CoordinateSystem] | None = None,
@@ -171,8 +171,8 @@ class OMEZarrMultiscaleBase:
         from ome_zarr.scale import _build_pyramid
 
         # image param accepts OMEZarrImage (builds pyramid)
-        # or list[OMEZarrImage] (prebuilt)
-        if isinstance(image, list):
+        # or Sequence[OMEZarrImage] (prebuilt)
+        if isinstance(image, Sequence):
             # Prebuilt pyramid: ignore scale_factors and method
             if not image:
                 raise ValueError("images list cannot be empty")
@@ -244,9 +244,9 @@ class OMEZarrMultiscaleBase:
                     )
                 )
         else:
-            raise TypeError("Provide 'image' as OMEZarrImage or list[OMEZarrImage]")
+            raise TypeError("Provide 'image' as OMEZarrImage or Sequence[OMEZarrImage]")
 
-        self._images: list[OMEZarrImage] = pyramid_images
+        self._images: Sequence[OMEZarrImage] = pyramid_images
 
         # Build datasets for all cases (translation only exists in built case)
         datasets = []
@@ -639,7 +639,7 @@ class OMEZarrMultiscaleBase:
         return instance
 
     @property
-    def images(self) -> list[OMEZarrImage]:
+    def images(self) -> Sequence[OMEZarrImage]:
         """
         List of images at each pyramid level.
         """
@@ -677,7 +677,7 @@ class OMEZarrMultiscaleBase:
         return []
 
     @staticmethod
-    def _read_legacy_metadata(group, version: str) -> MultiscaleV05:
+    def _read_legacy_metadata(group, version: str) -> MultiscaleV06:
         """Read metadata from legacy OME-Zarr versions (0.1, 0.2, 0.3)."""
 
         metadata_json = cast(dict[str, Any], group.attrs.get("multiscales", [None])[0])
@@ -710,12 +710,14 @@ class OMEZarrMultiscaleBase:
 
             path = ds.get("path", f"s{idx}")
             if idx == 0:
-                transforms: tuple[Scale | Translation, ...] = (
-                    Scale(
-                        type="scale",
-                        scale=scale_level,
+                transforms: tuple[TransformSequence, ...] = (
+                    TransformSequence(
                         input=CoordinateSystemIdentifier(path=path),
                         output=CoordinateSystemIdentifier(name="physical"),
+                        transformations=(
+                            Scale(scale=tuple(scale_level)),
+                            Translation(translation=tuple([0.0 for s in scale_level])),
+                        ),
                     ),
                 )
             else:
@@ -726,8 +728,8 @@ class OMEZarrMultiscaleBase:
                 transforms = (
                     TransformSequence(
                         transformations=(
-                            Scale(type="scale", scale=scale_level),
-                            Translation(type="translation", translation=translate),
+                            Scale(type="scale", scale=tuple(scale_level)),
+                            Translation(type="translation", translation=tuple(translate)),
                         ),
                         input=CoordinateSystemIdentifier(path=path),
                         output=CoordinateSystemIdentifier(name="physical"),
@@ -781,7 +783,7 @@ class OMEZarrMultiscale(OMEZarrMultiscaleBase):
 
     Parameters
     ----------
-    image : OMEZarrImage | list[OMEZarrImage]
+    image : OMEZarrImage | Sequence[OMEZarrImage]
         The OMEZarrImage instance from which to build the multi-resolution levels.
     scale_factors : list[int] | tuple[int, ...] | list[dict[str, int]] | None
         Scale factors for each pyramid level. If a list of ints or tuple is provided,
@@ -817,7 +819,7 @@ class OMEZarrMultiscale(OMEZarrMultiscaleBase):
 
     Attributes
     ----------
-    images : list[OMEZarrImage]
+    images : Sequence[OMEZarrImage]
         List of images at each pyramid level.
     labels : dict[str, OMEZarrLabels] | None
         Dictionary mapping label names to OMEZarrLabels instances, or None if no labels are associated.
@@ -855,7 +857,7 @@ class OMEZarrMultiscale(OMEZarrMultiscaleBase):
 
     def __init__(
         self,
-        image: OMEZarrImage | list[OMEZarrImage] | None,
+        image: OMEZarrImage | Sequence[OMEZarrImage] | None,
         scale_factors: list[int] | tuple[int, ...] | list[dict[str, int]] | None = None,
         method: str | Methods | None = Methods.RESIZE,
         coordinate_transformations: tuple[AnyTransform, ...] | None = None,
@@ -964,7 +966,7 @@ class OMEZarrMultiscale(OMEZarrMultiscaleBase):
     @classmethod
     def from_pyramid(
         cls,
-        images: list[OMEZarrImage],
+        images: Sequence[OMEZarrImage],
         coordinate_transformations: tuple[AnyTransform, ...] | None = None,
         coordinate_systems: list[CoordinateSystem] | None = None,
         default_coordinate_system_name: str = "physical",
@@ -979,7 +981,7 @@ class OMEZarrMultiscale(OMEZarrMultiscaleBase):
         Create an OMEZarrMultiscale object from a pre-built pyramid of label images.
         Parameters
         ----------
-        images : list[OMEZarrImage]
+        images : Sequence[OMEZarrImage]
             A list of label images representing the pre-built pyramid.
         coordinate_transformations : tuple[AnyTransform, ...] | None, optional
             Coordinate transformations to apply to the pyramid levels, by default None.
@@ -1097,7 +1099,7 @@ class OMEZarrMultiscale(OMEZarrMultiscaleBase):
         else:
             # Make default values and then replace with provided values
             channel_axis = self._images[0].axes.index("c")
-            n_channels = self._images[0].data.shape[channel_axis]
+            n_channels = int(self._images[0].data.shape[channel_axis])
 
         # Make sure that all channel descriptors line up with the data dimensions
         for param in [channel_names, channel_colors, contrast_limits]:
@@ -1280,7 +1282,7 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
 
     Parameters
     ----------
-    image : OMEZarrImage | list[OMEZarrImage]
+    image : OMEZarrImage | Sequence[OMEZarrImage]
     scale_factors : list[int] | tuple[int, ...] | list[dict[str, int]] | None, optional
         Scale factors for each pyramid level. If a list of ints or tuple is provided,
         it is applied uniformly across all spatial axes. If a list of dicts is provided,
@@ -1298,7 +1300,7 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
 
     Attributes
     ----------
-    images : list[OMEZarrImage]
+    images : Sequence[OMEZarrImage]
         List of label images at each pyramid level.
     image_label : Label | None
         Optional image-label metadata for rendering label images, or None if not provided.
@@ -1317,7 +1319,7 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
 
     def __init__(
         self,
-        image: OMEZarrImage | list[OMEZarrImage] | None,
+        image: OMEZarrImage | Sequence[OMEZarrImage] | None,
         scale_factors: list[int] | tuple[int, ...] | list[dict[str, int]] | None = None,
         method: str | Methods | None = Methods.NEAREST,
         auto_parse_labels: bool = True,
@@ -1370,7 +1372,7 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
     @classmethod
     def from_pyramid(
         cls,
-        images: list[OMEZarrImage],
+        images: Sequence[OMEZarrImage],
         method: str | Methods | None = Methods.RESIZE,
         auto_parse_labels: bool = True,
     ) -> OMEZarrLabels:
@@ -1379,7 +1381,7 @@ class OMEZarrLabels(OMEZarrMultiscaleBase):
 
         Parameters
         ----------
-        images : list[OMEZarrImage]
+        images : Sequence[OMEZarrImage]
             List of label images at different scales.
         method : str | Methods | None, optional
             Resampling method to use when creating the multiscale image, by default Methods.RESIZE.
