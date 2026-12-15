@@ -301,7 +301,7 @@ def write_multiscale(
         The physical units for each dimension,
         e.g. {"t": "millisecond", "z": "micrometer", "y": "micrometer", "x": "micrometer"}.
     """
-    from ome_zarr import OMEZarrImage, OMEZarrMultiscale
+    from ome_zarr.classes.image import OMEZarrImage, OMEZarrMultiscale
 
     group, fmt = check_group_fmt(group, fmt)
     dims = len(pyramid[0].shape)
