@@ -350,7 +350,11 @@ def write_multiscale(
     group, fmt = check_group_fmt(group, fmt)
     dims = len(pyramid[0].shape)
     axes = _get_valid_axes(dims, axes, axes_units=axes_units, fmt=fmt)
-
+    if axes_units is None:
+        axes_units = {}
+        for a in axes or []:
+            if isinstance(a, dict) and "name" in a and "unit" in a:
+                axes_units[a["name"]] = a["unit"]
     if scale is None:
         scale = dict.fromkeys(_extract_dims_from_axes(axes), 1.0)
 
@@ -675,20 +679,54 @@ def write_image(
         )
 
     axes = _get_valid_axes(len(image.shape), axes, axes_units=axes_units, fmt=fmt)
+    if axes_units is None:
+        axes_units = {}
+        for a in axes or []:
+            if isinstance(a, dict) and "name" in a and "unit" in a:
+                axes_units[a["name"]] = a["unit"]
     dims = _extract_dims_from_axes(axes)
 
     if scale is None:
         scale = dict.fromkeys(dims, 1.0)
 
+    omero = metadata.get("omero")
+
     if coordinate_transformations is not None:
-        msg = (
-            "The 'coordinate_transformations' argument is deprecated and will "
-            "be removed in a future version. Please use the `scale` argument "
-            "to specify the physical pixel size for each dimension instead. "
-        )
+        msg = """
+            The 'coordinate_transformations' argument is deprecated and will
+            be removed in 0.26. Please use the `scale` argument
+            to specify the physical pixel size for each dimension instead.
+            Until removal, the coordinate_transformations argument only accepts
+            transformations conforming to version 0.4 or 0.5 of the NGFF
+            specification.
+
+            The coordinate transformations passed via this kwarg are not
+            validated in the sense that it is not validated whether the transformations
+            match the size of the passed data arrays.
+            """
         warnings.warn(msg, DeprecationWarning)
 
-    omero = metadata.get("omero")
+        # we need to get the scale factors and number of resolution levels
+        # from the passed (deprecated) coordinate_transformations
+        new_scale_factors: list[dict[str, int]] = []
+        base_scale = {}
+        for idx, level in enumerate(coordinate_transformations):
+            scale_transform = next((t for t in level if t["type"] == "scale"), None)
+            if scale_transform is None:
+                raise ValueError(
+                    "Missing scale transformation in coordinate_transformations"
+                )
+            if idx == 0:
+                base_scale = dict(zip(dims, scale_transform["scale"]))
+                continue
+
+            # overwrite base scale with passed value
+            scale = dict(zip(dims, scale_transform["scale"]))
+            relative_factors: dict[str, int] = {}
+            for d in dims:
+                relative_factors[d] = int(scale.get(d, 1.0) // base_scale.get(d, 1.0))
+            new_scale_factors.append(relative_factors)
+            scale_factors = new_scale_factors
 
     singlescale = OMEZarrImage(
         data=image, scale=scale, axes=dims, name=name, axes_units=axes_units
@@ -699,6 +737,43 @@ def write_image(
         method=method,
     )
     multiscale.omero = omero
+
+    if coordinate_transformations is not None:
+        # We also need to overwrite the coordinate transformations in the metadata
+        # with the passed value to ensure possible translations are passed along
+        for idx, ct in enumerate(coordinate_transformations):
+            new_transforms = []
+            for transform in ct:
+                # get the current transform sequence
+                current_tf = multiscale.metadata.datasets[
+                    idx
+                ].coordinateTransformations[0]
+                if transform["type"] == "scale":
+                    new_transforms.append(
+                        current_tf.transformations[0].model_copy(
+                            update={"scale": transform["scale"]}
+                        )
+                    )
+                elif transform["type"] == "translation":
+                    new_transforms.append(
+                        current_tf.transformations[1].model_copy(
+                            update={"translation": transform["translation"]}
+                        )
+                    )
+            new_datasets = list(multiscale.metadata.datasets)
+            new_datasets[idx] = new_datasets[idx].model_copy(
+                update={
+                    "coordinateTransformations": (
+                        current_tf.model_copy(
+                            update={"transformations": tuple(new_transforms)}
+                        ),
+                    )
+                    + new_datasets[idx].coordinateTransformations[1:]
+                }
+            )
+            multiscale.metadata = multiscale.metadata.model_copy(
+                update={"datasets": tuple(new_datasets)}
+            )
 
     dask_delayed_jobs = multiscale.to_ome_zarr(
         group=group,
@@ -788,7 +863,7 @@ def _write_pyramid_to_zarr(
         if "compressors" not in zarr_array_kwargs_copy and USE_DASK_ARRAY_KWARGS:
             zarr_array_kwargs_copy["compressors"] = options.pop("compressors", "auto")
 
-        chunks_opt = options.get("chunks", None)
+        chunks_opt = _flatten_chunk_grid(options.get("chunks", None))
         shards_opt = options.get("shards", None)
 
         # If shards are defined, one dask chunk should correspond to 1 shard to prevent concurrent writes to 1 shard.
@@ -1278,6 +1353,46 @@ def write_labels(
     )
 
     return dask_delayed_jobs
+
+
+def _flatten_chunk_grid(chunks: Any) -> Any:
+    """
+    Turn a regular chunk grid in dask's nested form into a flat chunk shape.
+
+    E.g. ((3,), (512, 512, 100)) becomes (3, 512). In a regular grid every
+    chunk along a dimension has the same size except the last, which may be
+    smaller. ome-zarr-py writes regular chunk grids only, so any other grid
+    raises ValueError. Integers, strings and flat tuples are returned as is.
+    """
+    if not isinstance(chunks, (tuple, list)) or not any(
+        isinstance(c, (tuple, list)) for c in chunks
+    ):
+        return chunks
+
+    flat = []
+    for axis, dim_chunks in enumerate(chunks):
+        if not isinstance(dim_chunks, (tuple, list)):
+            flat.append(dim_chunks)
+            continue
+        if any(isinstance(c, float) and np.isnan(c) for c in dim_chunks):
+            raise ValueError(
+                f"chunks has unknown (NaN) sizes along axis {axis}. Call "
+                "compute_chunk_sizes() on the dask array first."
+            )
+        size = dim_chunks[0] if dim_chunks else None
+        if (
+            size is None
+            or any(c != size for c in dim_chunks[:-1])
+            or dim_chunks[-1] > size
+        ):
+            raise ValueError(
+                f"chunks is not a regular chunk grid along axis {axis}: "
+                f"{tuple(dim_chunks)}. ome-zarr-py writes regular chunk grids "
+                "only: pass a flat tuple such as (1, 512, 512), or rechunk the "
+                "dask array to a regular grid first."
+            )
+        flat.append(size)
+    return tuple(flat)
 
 
 def _retuple(chunks: tuple[Any, ...] | int, shape: tuple[Any, ...]) -> tuple[Any, ...]:

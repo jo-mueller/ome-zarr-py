@@ -401,6 +401,61 @@ class TestWriter:
                     # non-spatial dimensions (t, c) are not downsampled
                     assert value == 1.0
 
+    def test_write_multiscale_transforms(self):
+        """
+        This test ensures that both write_image and write_multiscale correctly handle
+        coordinate transformations and store them in the resulting OME-Zarr metadata.
+        """
+        ct = [
+            [
+                {"type": "scale", "scale": [0.5, 0.25, 0.25]},
+                {"type": "translation", "translation": [10.0, 20.0, 30.0]},
+            ],
+            [
+                {"type": "scale", "scale": [0.5, 0.5, 0.5]},
+                {"type": "translation", "translation": [10.0, 20.125, 30.125]},
+            ],
+        ]
+        axes = [{"name": d, "type": "space", "unit": "micrometer"} for d in "zyx"]
+        img = np.zeros((16, 64, 64), "uint16")
+
+        writers = [
+            (
+                zarr.open_group(
+                    self.path / "test_coordinate_transforms_multiscale",
+                    mode="w",
+                    zarr_format=3,
+                ).create_group("test"),
+                lambda g: write_multiscale(
+                    [img, img[:, ::2, ::2]], g, axes=axes, coordinate_transformations=ct
+                ),
+            ),
+            (
+                zarr.open_group(
+                    self.path / "test_coordinate_transforms_singlescale",
+                    mode="w",
+                    zarr_format=3,
+                ).create_group("test"),
+                lambda g: write_image(
+                    img,
+                    g,
+                    scale_factors=[{"z": 1, "y": 2, "x": 2}],
+                    axes=axes,
+                    coordinate_transformations=ct,
+                ),
+            ),
+        ]
+        for group, write in writers:
+            write(group)
+            ms = group.attrs["ome"]["multiscales"][0]
+            for a in ms["axes"]:
+                assert a.get("unit") == "micrometer"
+                assert a.get("name") in "zyx"
+                assert a.get("type") == "space"
+            for i, ds in enumerate(ms["datasets"]):
+                assert ds["coordinateTransformations"][0] == ct[i][0]
+                assert ds["coordinateTransformations"][1] == ct[i][1]
+
     @pytest.mark.parametrize("read_from_zarr", [True, False])
     @pytest.mark.parametrize("compute", [True, False])
     @pytest.mark.parametrize("zarr_format", [2, 3])
@@ -549,6 +604,88 @@ class TestWriter:
             print(data)
             # Older dask versions can store chunks as maximum size of the array instead of chunks.
             assert data.chunks in ((32, 32, 32), tuple(min(32, x) for x in data.shape))
+
+    @pytest.mark.parametrize(
+        "format_version",
+        (
+            pytest.param(FormatV04, id="V04"),
+            pytest.param(FormatV05, id="V05"),
+        ),
+    )
+    def test_write_image_dask_chunk_grid(self, format_version):
+        """
+        A regular chunk grid in dask's nested form, such as the ``chunks``
+        attribute of a dask array, is stored as the flat chunk shape it describes.
+        """
+        data = da.from_array(self.create_data((3, 128, 128)), chunks=(3, 48, 64))
+        path = self.path / "test_write_image_dask_chunk_grid"
+        write_image(
+            image=data,
+            group=str(path),
+            axes="cyx",
+            fmt=format_version(),
+            storage_options={"chunks": data.chunks},
+        )
+        test_group = zarr.open_group(path)
+        assert np.array_equal(test_group["s0"][...], data.compute())
+        for array in test_group.array_values():
+            assert array.chunks in (
+                (3, 48, 64),
+                tuple(min(c, s) for c, s in zip((3, 48, 64), array.shape)),
+            )
+
+    @pytest.mark.parametrize(
+        "format_version",
+        (
+            pytest.param(FormatV04, id="V04"),
+            pytest.param(FormatV05, id="V05"),
+        ),
+    )
+    def test_write_image_irregular_dask_chunk_grid(self, format_version):
+        """
+        A chunk grid with uneven chunks along an axis raises a ValueError
+        that names the axis.
+        """
+        data = da.from_array(self.create_data((3, 128, 128)), chunks=(3, 48, 64))
+        chunks = ((3,), (28, 100), (64, 64))
+        with pytest.raises(ValueError, match="not a regular chunk grid along axis 1"):
+            write_image(
+                image=data,
+                group=str(self.path / "test_write_image_irregular_dask_chunk_grid"),
+                axes="cyx",
+                fmt=format_version(),
+                storage_options={"chunks": chunks},
+            )
+
+    @pytest.mark.parametrize(
+        "chunks, expected",
+        [
+            (64, 64),
+            ("auto", "auto"),
+            ((3, 64, 64), (3, 64, 64)),
+            (((3,), (48, 48, 32), (64, 64)), (3, 48, 64)),
+            ([(3,), [48, 48, 32], 64], (3, 48, 64)),
+        ],
+    )
+    def test_flatten_chunk_grid(self, chunks, expected):
+        from ome_zarr.writer import _flatten_chunk_grid
+
+        assert _flatten_chunk_grid(chunks) == expected
+
+    @pytest.mark.parametrize(
+        "chunks, message",
+        [
+            (((3,), (28, 100)), "not a regular chunk grid along axis 1"),
+            (((3,), (48, 32, 48)), "not a regular chunk grid along axis 1"),
+            (((), (64,)), "not a regular chunk grid along axis 0"),
+            (((3,), (float("nan"), float("nan"))), "unknown"),
+        ],
+    )
+    def test_flatten_chunk_grid_rejects(self, chunks, message):
+        from ome_zarr.writer import _flatten_chunk_grid
+
+        with pytest.raises(ValueError, match=message):
+            _flatten_chunk_grid(chunks)
 
     @pytest.mark.parametrize(
         "format_version",
@@ -2221,4 +2358,4 @@ class TestLabelWriter:
 
 
 if __name__ == "__main__":
-    pytest.main([__file__ + "::TestWriter::test_normalize_resolution_level_paths"])
+    pytest.main([__file__ + "::TestWriter::test_write_multiscale_transforms"])
