@@ -237,7 +237,7 @@ def test_multiscale_from_pyramid_sanity(image_dims):
         for level in range(3)
     ]
 
-    ms = OMEZarrMultiscale.from_pyramid(images=levels, method=None)
+    ms = OMEZarrMultiscale.from_pyramid(images=levels)
 
     assert len(ms.images) == 3
     assert len(ms.metadata.datasets) == 3
